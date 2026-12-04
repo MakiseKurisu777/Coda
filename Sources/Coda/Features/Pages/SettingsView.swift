@@ -20,6 +20,7 @@ struct SettingsView: View {
     /// show them in the main content column and push shared destinations.
     private enum SettingsPage: Hashable {
         case licenses
+        case transfer
     }
 
     private var usesMainColumn: Bool {
@@ -45,6 +46,18 @@ struct SettingsView: View {
                 #endif
 
                 CustomSourcesSection(presentation: customSourcesPresentation)
+
+                Section("工具") {
+                    NavigationLink(value: SettingsPage.transfer) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                            Text("QQ 音乐转存云盘")
+                            Text("搜索 QQ 音乐独占歌曲，下载后直接上传到网易云音乐云盘")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("transferEntry")
+                }
 
                 #if os(iOS)
                 Section("杂项") {
@@ -125,6 +138,8 @@ struct SettingsView: View {
             switch page {
             case .licenses:
                 OpenSourceLicensesView()
+            case .transfer:
+                TransferView()
             }
         }
     }

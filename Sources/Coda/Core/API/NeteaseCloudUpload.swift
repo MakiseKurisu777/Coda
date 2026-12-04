@@ -4,11 +4,34 @@ import Foundation
 
 // Protocol flow referenced from MeloX/Core/Cloud and Core/Networking at
 // 9c2f87b57b54ddbab76a4a53736f4840719a0947 (GPL-3.0-only).
+/// Optional catalogue metadata for the cloud record. The cloud matches an
+/// uploaded file by these fields, so the searched song's own names are more
+/// reliable than whatever tags a third-party stream happens to carry.
+struct CloudUploadMetadata: Sendable {
+    var title: String?
+    var artist: String?
+    var album: String?
+
+    init(title: String? = nil, artist: String? = nil, album: String? = nil) {
+        self.title = title
+        self.artist = artist
+        self.album = album
+    }
+}
+
 extension NeteaseAPI {
     /// Keep every stage bound to the login that selected the file.
     static func cloudUpload(fileAt url: URL, using client: NeteaseClient = .shared) async throws {
         if MusicProviderContext.shared.current == .kugou { return try await PlatformMusicAPI.shared.cloudUpload(fileAt: url) }
         try MusicProviderContext.shared.requireNetease()
+        try await cloudUploadToNetease(fileAt: url, metadata: CloudUploadMetadata(), using: client)
+    }
+
+    /// Uploads into the signed-in NetEase account without depending on which
+    /// platform happens to be active in the UI. Used by the transfer queue,
+    /// where the track comes from another provider entirely.
+    static func cloudUploadToNetease(fileAt url: URL, metadata: CloudUploadMetadata,
+                                     using client: NeteaseClient = .shared) async throws {
         guard let authentication = client.authenticationFingerprint else { throw NeteaseAPIError.needLogin }
         func checkSession() throws {
             try Task.checkCancellation()
@@ -16,7 +39,7 @@ extension NeteaseAPI {
         }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        let file = try await CloudUploadFile.prepare(url)
+        let file = try await CloudUploadFile.prepare(url, metadata: metadata)
         defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
 
         func request<T: Decodable>(_ type: T.Type, _ path: String, _ payload: [String: Any], web: Bool = false) async throws -> T {
@@ -138,7 +161,7 @@ struct CloudUploadFile {
     /// 文件自带的歌手标签；`artist` 在缺失时为占位文字。
     let taggedArtist: String?
 
-    static func prepare(_ source: URL) async throws -> Self {
+    static func prepare(_ source: URL, metadata: CloudUploadMetadata? = nil) async throws -> Self {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("coda-cloud-\(UUID().uuidString)")
         do {
             // Read a stable snapshot and hash in chunks, away from the UI thread.
@@ -175,11 +198,17 @@ struct CloudUploadFile {
             let duration = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
             let fallback = source.deletingPathExtension().lastPathComponent
             let normalized = fallback.components(separatedBy: .whitespacesAndNewlines).joined().replacingOccurrences(of: ".", with: "_")
+            // Explicit names from the search result win over the stream's tags.
+            func preferred(_ candidate: String?, _ fallbackValue: String) -> String {
+                let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return trimmed.isEmpty ? fallbackValue : trimmed
+            }
             return Self(url: snapshot.0, filename: source.lastPathComponent,
                         ext: source.pathExtension.lowercased(), stem: normalized.isEmpty ? "music" : normalized,
-                        size: snapshot.1, md5: snapshot.2, title: values[.commonKeyTitle] ?? fallback,
-                        artist: values[.commonKeyArtist] ?? String(localized: "未知歌手"),
-                        album: values[.commonKeyAlbumName] ?? String(localized: "未知专辑"),
+                        size: snapshot.1, md5: snapshot.2,
+                        title: preferred(metadata?.title, values[.commonKeyTitle] ?? fallback),
+                        artist: preferred(metadata?.artist, values[.commonKeyArtist] ?? String(localized: "未知歌手")),
+                        album: preferred(metadata?.album, values[.commonKeyAlbumName] ?? String(localized: "未知专辑")),
                         durationMS: duration.isFinite && duration > 0 ? Int(duration * 1000) : 0,
                         taggedArtist: values[.commonKeyArtist])
         } catch {

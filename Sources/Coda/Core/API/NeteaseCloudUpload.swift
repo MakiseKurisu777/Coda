@@ -72,7 +72,7 @@ extension NeteaseAPI {
             "bucket": "", "ext": file.ext, "filename": file.stem,
             "local": false, "nos_product": 3, "type": "audio", "md5": file.md5
         ]
-        let metadata = try await request(CloudUploadToken.self, "/nos/token/alloc", tokenPayload)
+        let tokenInfo = try await request(CloudUploadToken.self, "/nos/token/alloc", tokenPayload)
         if check.needUpload {
             let bucket = "jd-musicrep-privatecloud-audio-public"
             var payload = tokenPayload
@@ -86,7 +86,7 @@ extension NeteaseAPI {
         let info = try await request(CloudUploadSong.self, "/upload/cloud/info/v2", [
             "md5": file.md5, "songid": check.songID, "filename": file.filename,
             "song": file.title, "artist": file.artist, "album": file.album,
-            "bitrate": "999000", "resourceId": metadata.result.resourceID
+            "bitrate": "999000", "resourceId": tokenInfo.result.resourceID
         ])
         guard !info.songID.isEmpty, info.songID != "0" else { throw NeteaseAPIError.decoding("Missing cloud song ID") }
         _ = try await request(CodeOnly.self, "/cloud/pub/v2", ["songid": info.songID])

@@ -220,6 +220,7 @@ final class TransferCoordinator: ObservableObject {
                                  album: song.album, durationMS: Int(song.duration * 1000))
         query.qqMid = song.mid
         query.qqMediaMid = song.mediaMid
+        query.platformSongID = song.id
         guard let stream = try await source.resolve(query, quality: quality) else {
             throw TransferFailure.noStream
         }
@@ -239,7 +240,14 @@ final class TransferCoordinator: ObservableObject {
                 self?.update(taskID) { $0.stage = .downloading(received: received, expected: expected) }
             }
         }
-        let (temporary, response) = try await URLSession.shared.download(for: request, delegate: delegate)
+        var (temporary, response) = try await URLSession.shared.download(for: request, delegate: delegate)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            // Some sources reject unknown user agents; retry once with the
+            // session default before giving up.
+            var retry = request
+            retry.setValue(nil, forHTTPHeaderField: "User-Agent")
+            (temporary, response) = try await URLSession.shared.download(for: retry, delegate: delegate)
+        }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw TransferFailure.http(http.statusCode)
         }
@@ -262,9 +270,16 @@ final class TransferCoordinator: ObservableObject {
     private func validate(file: URL, song: TransferSong) async throws {
         let asset = AVURLAsset(url: file)
         let duration = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
-        guard duration.isFinite, duration > 45 else { throw TransferFailure.previewOnly }
-        if song.duration > 90, duration < song.duration * 0.5 {
-            throw TransferFailure.durationMismatch(got: duration, expected: song.duration)
+        if duration.isFinite, duration > 0 {
+            guard duration > 45 else { throw TransferFailure.previewOnly }
+            if song.duration > 90, duration < song.duration * 0.5 {
+                throw TransferFailure.durationMismatch(got: duration, expected: song.duration)
+            }
+        } else {
+            // No readable duration: fall back to a size floor so an obvious
+            // preview clip is still rejected.
+            let values = try? file.resourceValues(forKeys: [.fileSizeKey])
+            guard (values?.fileSize ?? 0) > 800_000 else { throw TransferFailure.previewOnly }
         }
         if let track = try? await asset.loadTracks(withMediaType: .audio).first,
            let rate = try? await track.load(.estimatedDataRate), rate > 0, rate < 64_000 {

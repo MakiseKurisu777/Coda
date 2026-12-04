@@ -1,0 +1,24 @@
+name: iOS Probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "--- installed Xcode ---"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          echo "--- SDKs ---"
+          xcodebuild -showsdks 2>/dev/null | head -40
+          echo "--- xcodegen ---"
+          xcodegen --version 2>/dev/null || echo "no xcodegen"
